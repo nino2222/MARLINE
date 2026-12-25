@@ -1,0 +1,25 @@
+MARLINE | Multi-source mapping transfer learning
+
+java Marline.java                                  Holiday demo, seed 1
+java Marline.java help                             Show this message
+java Marline.java list                             Print numbered settings as CSV
+java Marline.java run 110 122 --runs 30 --jobs 4   Compare two settings
+java Marline.java run real                         All 24 bike-sharing settings
+java Marline.java run bundled                      All 96 settings with bundled data
+java Marline.java run all --non-similar FILE       All 132 settings with an extra source
+java Marline.java custom --target FILE [--source FILE ...]
+java Marline.java test                             Run regression checks
+
+Options for run and custom
+  --seed N       First seed (default 1)
+  --runs N       Number of consecutive seeds (default 1)
+  --jobs N       Parallel seeds per setting (default 1)
+  --out DIR      New output directory (default a unique folder under results/)
+
+For run, pass --non-similar FILE for any wns setting (IDs 37-72).
+For custom, repeat --source FILE for each source in order.
+  --learner bag|boost   --detector ddm|hddm    --size K
+  --theta FLOAT         --sigma FLOAT          --window W or --segment L
+Default custom model: bag, hddm, K=13, theta=0.90, sigma=0.60.
+Default custom score: cumulative accuracy over the full target.
+See docs/USAGE.md for file formats and examples.

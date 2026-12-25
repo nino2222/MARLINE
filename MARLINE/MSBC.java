@@ -33,11 +33,14 @@ public class MSBC extends AbstractClassifier implements MultiClassClassifier {
     protected Map<Integer, List<BaseLearner>> ensemble;
     public static final int DDM_OUTCONTROL_LEVEL = 2;
     protected MapInstance mp;
+    public int noEligibleVotes, noUsableVotes;
 
     public int changeDetected = 0;
 
     @Override
     public void resetLearningImpl() {
+        changeDetected = noEligibleVotes = noUsableVotes = 0;
+        weightR = 0.0;
         ensemble = new HashMap<>();
         mp = new MapInstance();
     }
@@ -100,11 +103,13 @@ public class MSBC extends AbstractClassifier implements MultiClassClassifier {
                             double[] weights = bl.getPerformance();
                             for (int i = 0; i < sub_classifiers.length; i++) {
                                 votes[i] = new DoubleVector(sub_classifiers[i].getVotesForInstance(instExp));
-                                if (votes[i].sumOfValues() > 0.0) {
+                                if (votes[i].sumOfValues() > 0.0 && Double.isFinite(votes[i].sumOfValues())) {
                                     votes[i].normalize();
                                     votes[i].scaleValues(weights[i]);
                                     lossw += votes[i].getValue((1 - (int)inst.classValue()));
                                     lossc += votes[i].getValue((int) inst.classValue());
+                                } else {
+                                    votes[i] = new DoubleVector();
                                 }
                             }
                             votes_list.get(entry.getKey()).add(votes);
@@ -183,6 +188,7 @@ public class MSBC extends AbstractClassifier implements MultiClassClassifier {
 
         double sweight = 0.0;
         double tweight = 0.0;
+        boolean eligible = false;
         weightR = 0.0;
 
 
@@ -222,9 +228,10 @@ public class MSBC extends AbstractClassifier implements MultiClassClassifier {
                     double[] weights = bl.getWeights();
                     for (int i = 0; i < sub_classifiers.length; i++){
                         if (weights[i] > 0){
+                            eligible = true;
                             DoubleVector vote = new DoubleVector(sub_classifiers[i].getVotesForInstance(instExp));
                             //System.out.println(entry.getKey()+ " : " + entry.getValue().indexOf(bl) + " : " +  i + " : " + vote + " label: " + inst.classValue() + " w: " + weights[i] + " Num: " + (bl.getExampleCount()[0] + bl.getExampleCount()[1])+ " c: " + bl.sc[i] + " : "+ bl.sw[i]);
-                            if (vote.sumOfValues() > 0.0) {
+                            if (vote.sumOfValues() > 0.0 && Double.isFinite(vote.sumOfValues())) {
                                 vote.normalize();
 
                                 if (!bl.equals(tc)){
@@ -255,8 +262,15 @@ public class MSBC extends AbstractClassifier implements MultiClassClassifier {
                 }
             }
         }
-//        System.out.println(sweight/(sweight+tweight));
-        weightR = sweight/(sweight+tweight);
+        double total = sweight + tweight;
+        if (total == 0 || combinedVote.sumOfAbsoluteValues() == 0) {
+            // Preserve the evaluation convention: an abstention is a miss.
+            // No mass came from source+ models. Count it separately from a real ratio.
+            if (eligible) noUsableVotes++;
+            else noEligibleVotes++;
+            return new double[0];
+        }
+        weightR = sweight / total;
         combinedVote.normalize();
         return combinedVote.getArrayRef();
     }

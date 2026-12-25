@@ -30,6 +30,7 @@ public class BaseLearner extends AbstractClassifier implements MultiClassClassif
     protected double[] weights;
     protected double[] sc;
     protected double[] sw;
+    long guardedUpdates;
     protected int ddmLevel;
     protected boolean newClassifierReset;
     public static final int DDM_INCONTROL_LEVEL = 0;
@@ -46,7 +47,8 @@ public class BaseLearner extends AbstractClassifier implements MultiClassClassif
         classifier = ((Classifier) getPreparedClassOption(this.baseLearnerOption)).copy();
         classifier.resetLearning();
         changeDetector = ((ChangeDetector) getPreparedClassOption(this.driftDetectionMethodOption)).copy();
-        newClassifierReset = false;
+        newClassifierReset = true;
+        guardedUpdates = 0;
         centroid = new double[2][];
         example_count = new double[2];
         example_count[0] = 0;
@@ -150,16 +152,31 @@ public class BaseLearner extends AbstractClassifier implements MultiClassClassif
         return ddmLevel;
     }
 
-    public void updatePerformance(DoubleVector[] votes, Instance inst, double lossc, double lossw){
-        for (int i = 0; i < votes.length; i++){
-            if (votes[i].sumOfValues() > 0){
-                sw[i] = sw[i]*forgettingFactor.getValue() + ((lossw+Double.MIN_VALUE)/(lossc + Double.MIN_VALUE)) * (votes[i].getValue(1 - (int)inst.classValue())/(lossw+Double.MIN_VALUE));
-                sc[i] = sc[i]*forgettingFactor.getValue() + ((lossw+Double.MIN_VALUE)/(lossc + Double.MIN_VALUE)) * (votes[i].getValue((int) inst.classValue())/(lossc+Double.MIN_VALUE));
+    public void updatePerformance(DoubleVector[] votes, Instance inst, double lossc, double lossw) {
+        final int y = (int) inst.classValue();
+        final double c = lossc + Double.MIN_VALUE, w = lossw + Double.MIN_VALUE;
+        final double factor = w / c;
+        for (int i = 0; i < votes.length; i++) {
+            if (votes[i].sumOfValues() > 0) {
+                // Keep the original operations for finite updates. Never commit half a pair.
+                if (Double.isFinite(factor)) {
+                    double nextW = sw[i]*forgettingFactor.getValue() + factor*(votes[i].getValue(1-y)/w);
+                    double nextC = sc[i]*forgettingFactor.getValue() + factor*(votes[i].getValue(y)/c);
+                    if (Double.isFinite(nextW) && Double.isFinite(nextC)) {
+                        sw[i] = nextW;
+                        sc[i] = nextC;
+                    } else {
+                        guardedUpdates++;
+                    }
+                } else {
+                    guardedUpdates++;
+                }
             }
-        }
-
-        for (int i = 0; i < performance.length; i++){
-            performance[i] = (sc[i]+Double.MIN_VALUE)/((sc[i]+Double.MIN_VALUE)+(sw[i]+Double.MIN_VALUE));;
+            double a = sc[i] + Double.MIN_VALUE, b = sw[i] + Double.MIN_VALUE;
+            double total = a + b;
+            // A finite pair can have a sum greater than Double.MAX_VALUE.
+            performance[i] = Double.isFinite(total) ? a / total : (a / 2) / (a / 2 + b / 2);
+            if (!Double.isFinite(performance[i])) throw new ArithmeticException("Invalid performance");
         }
     }
 

@@ -6,6 +6,7 @@ package Others;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.ArrayDeque;
 import com.yahoo.labs.samoa.instances.Instance;
 import moa.core.DoubleVector;
 import java.io.Serializable;
@@ -27,7 +28,7 @@ public class DuEvaluateModel implements Serializable{
     
     protected List<Double> evaAccuracy;
     protected List<Double> evaSlideAccuracy;
-    protected List<Boolean> results;
+    private ArrayDeque<Boolean> window;
     
 	protected double tp = 0.0;
 	protected double fn = 0.0;
@@ -41,7 +42,10 @@ public class DuEvaluateModel implements Serializable{
     
     
     public void evaluateInitialize(int conceptPosition, boolean slideWindow, int slideWindowSize) {
-		//this.instanceSize = instanceSize;
+        if (slideWindow ? slideWindowSize <= 0 : conceptPosition <= 0) {
+            throw new IllegalArgumentException("Window or concept length must be positive");
+        }
+        tp = tn = fp = fn = g_mean = 0;
 		this.conceptPosition = conceptPosition;
 		this.slideWindow = slideWindow;
 		this.slideWindowSize = slideWindowSize;
@@ -51,7 +55,7 @@ public class DuEvaluateModel implements Serializable{
 		this.numOfExamplesReceived = 0;
 		this.evaAccuracy = new ArrayList<Double>();
 		this.evaSlideAccuracy = new ArrayList<Double>();
-		this.results = new ArrayList<Boolean>();
+		this.window = new ArrayDeque<>();
 	}
 
     
@@ -85,45 +89,24 @@ public class DuEvaluateModel implements Serializable{
     }
     
     protected void evaluationWithAccuracy(Instance inst, DoubleVector prediction) {
-		this.count++;
-		//if(this.count == this.conceptPosition) {
-		if(this.numOfExamplesReceived % this.conceptPosition == 0) {
-			this.correctTimes = 0;
-			this.count = 1;
-		}		
-		if(prediction.maxIndex() == (int)inst.classValue()) {
-			this.correctTimes++;
-		}		
-		this.evaAccuracy.add((double)this.correctTimes/(double)this.count);
-		//System.out.println("c: " + correctTimes);
-		//System.out.println((double)this.correctTimes/(double)this.count);
-	}
-    
-    
-    protected void evaluationWithSlideWindow(Instance inst, DoubleVector prediction) {   	
-    	if(prediction.maxIndex() == (int)inst.classValue())
-			this.results.add(true);
-		else
-			this.results.add(false);
-    	
-    	int cTimes = 0;
-		if(this.results.size() < this.slideWindowSize) {
-			for(boolean p: this.results) {
-				if(p)
-					cTimes++;
-			}
-			this.evaSlideAccuracy.add((double)cTimes/(double)this.results.size());
-		}else {
-			List<Boolean> tempResults = this.results.subList(this.results.size() - this.slideWindowSize + 1, this.results.size() - 1);
-			for(boolean p: tempResults) {
-				if(p)
-					cTimes++;
-			}
-			this.evaSlideAccuracy.add((double)cTimes/(double)this.slideWindowSize);
-		}
-		//System.out.println(this.evaSlideAccuracy.get(this.evaSlideAccuracy.size() - 1));
-	}
-    
+        // Keep the final observation in its concept. Only the next observation resets.
+        if (count == conceptPosition) {
+            correctTimes = 0;
+            count = 0;
+        }
+        count++;
+        if (prediction.maxIndex() == (int)inst.classValue()) correctTimes++;
+        evaAccuracy.add((double)correctTimes / count);
+    }
+
+    protected void evaluationWithSlideWindow(Instance inst, DoubleVector prediction) {
+        if (window.size() == slideWindowSize && window.removeFirst()) correctTimes--;
+        boolean hit = prediction.maxIndex() == (int)inst.classValue();
+        window.addLast(hit);
+        if (hit) correctTimes++;
+        evaSlideAccuracy.add((double)correctTimes / window.size());
+    }
+
     public List<Double> getResults(){
     	if(this.slideWindow)
     		return this.getEvaSlideAccuracy();
@@ -152,27 +135,12 @@ public class DuEvaluateModel implements Serializable{
     }
     
     public double[] getMeasurement() {
-    	double[] results = new double[2];
-    	results[0] = 0;
-    	results[1] = 0;
-    	List<Double> accuracy = this.getResults();
-    	
-    	
-    	for(double r: accuracy) {
-    		results[0] += r; 
-    	}
-    	
-    	results[0] = results[0]/(accuracy.size() - 1);
-    	//System.out.println(results[0]);
-    	
-    	for(double r: accuracy) {
-    		results[1] += Math.pow(r - results[0], 2); 
-    	}
-    	
-    	results[1] = Math.sqrt(results[1]/(accuracy.size() - 1));
-    	//System.out.println(results[1]);
-    	
-    	return results;    	
+        List<Double> accuracy = getResults();
+        int n = accuracy.size();
+        if (n == 0) throw new IllegalStateException("No observations to evaluate");
+        double mean = accuracy.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
+        double ss = 0.0;
+        for (double x : accuracy) ss += (x - mean) * (x - mean);
+        return new double[]{mean, n == 1 ? 0.0 : Math.sqrt(ss / (n - 1))};
     }
-
 }

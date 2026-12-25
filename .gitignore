@@ -1,0 +1,6 @@
+.marline/
+results/
+generated/
+*.class
+.DS_Store
+__pycache__/
